@@ -1,0 +1,495 @@
+openapi: 3.0.3
+info:
+  title: Bank Card Management API
+  description: |
+    REST API for managing bank cards with JWT authentication.
+    
+    ## Roles
+    - **ADMIN** — full access: create/block/activate/delete cards, manage users
+    - **USER** — view own cards, request block, transfer between own cards
+    
+    ## Authentication
+    All protected endpoints require `Authorization: Bearer <token>` header.
+    Obtain token via `POST /api/auth/login`.
+  version: 1.0.0
+  contact:
+    name: Bank Dev Team
+    email: dev@bank.com
+
+servers:
+  - url: http://localhost:8080
+    description: Local development server
+
+security:
+  - bearerAuth: []
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+
+  schemas:
+    LoginRequest:
+      type: object
+      required: [username, password]
+      properties:
+        username:
+          type: string
+          example: admin
+        password:
+          type: string
+          format: password
+          example: admin123
+
+    RegisterRequest:
+      type: object
+      required: [username, email, password]
+      properties:
+        username:
+          type: string
+          minLength: 3
+          maxLength: 50
+          example: newuser
+        email:
+          type: string
+          format: email
+          example: newuser@bank.com
+        password:
+          type: string
+          minLength: 6
+          example: secret123
+
+    AuthResponse:
+      type: object
+      properties:
+        token:
+          type: string
+          example: eyJhbGciOiJIUzI1NiJ9...
+        tokenType:
+          type: string
+          example: Bearer
+        username:
+          type: string
+          example: admin
+        role:
+          type: string
+          enum: [ADMIN, USER]
+
+    CardResponse:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+          example: 1
+        cardNumberMasked:
+          type: string
+          example: "**** **** **** 1234"
+        ownerId:
+          type: integer
+          format: int64
+          example: 2
+        ownerUsername:
+          type: string
+          example: user1
+        expiryDate:
+          type: string
+          format: date
+          example: "2027-12-31"
+        status:
+          type: string
+          enum: [ACTIVE, BLOCKED, EXPIRED]
+        balance:
+          type: number
+          format: decimal
+          example: 1500.00
+        createdAt:
+          type: string
+          format: date-time
+        updatedAt:
+          type: string
+          format: date-time
+
+    CreateCardRequest:
+      type: object
+      required: [cardNumber, ownerId, expiryDate]
+      properties:
+        cardNumber:
+          type: string
+          pattern: '^[0-9]{16}$'
+          example: "1234567890123456"
+        ownerId:
+          type: integer
+          format: int64
+          example: 2
+        expiryDate:
+          type: string
+          format: date
+          example: "2027-12-31"
+        initialBalance:
+          type: number
+          format: decimal
+          minimum: 0
+          example: 1000.00
+
+    TransferRequest:
+      type: object
+      required: [fromCardId, toCardId, amount]
+      properties:
+        fromCardId:
+          type: integer
+          format: int64
+          example: 1
+        toCardId:
+          type: integer
+          format: int64
+          example: 2
+        amount:
+          type: number
+          format: decimal
+          minimum: 0.01
+          example: 250.00
+
+    UserResponse:
+      type: object
+      properties:
+        id:
+          type: integer
+          format: int64
+        username:
+          type: string
+        email:
+          type: string
+        role:
+          type: string
+          enum: [ADMIN, USER]
+        enabled:
+          type: boolean
+        createdAt:
+          type: string
+          format: date-time
+
+    ErrorResponse:
+      type: object
+      properties:
+        status:
+          type: integer
+          example: 400
+        message:
+          type: string
+          example: Validation failed
+        timestamp:
+          type: string
+          format: date-time
+        errors:
+          type: object
+          additionalProperties:
+            type: string
+
+    PagedCards:
+      type: object
+      properties:
+        content:
+          type: array
+          items:
+            $ref: '#/components/schemas/CardResponse'
+        totalElements:
+          type: integer
+        totalPages:
+          type: integer
+        size:
+          type: integer
+        number:
+          type: integer
+
+paths:
+  /api/auth/login:
+    post:
+      tags: [Authentication]
+      summary: Login
+      description: Authenticate and receive JWT token
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/LoginRequest'
+      responses:
+        '200':
+          description: Successful login
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '401':
+          description: Invalid credentials
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/auth/register:
+    post:
+      tags: [Authentication]
+      summary: Register
+      description: Register a new user account
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/RegisterRequest'
+      responses:
+        '201':
+          description: User registered
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/AuthResponse'
+        '400':
+          description: Validation error
+        '409':
+          description: Username or email already exists
+
+  /api/cards:
+    get:
+      tags: [Cards - User]
+      summary: Get my cards
+      description: Get paginated list of authenticated user's cards
+      parameters:
+        - name: status
+          in: query
+          required: false
+          schema:
+            type: string
+            enum: [ACTIVE, BLOCKED, EXPIRED]
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 0
+        - name: size
+          in: query
+          schema:
+            type: integer
+            default: 10
+        - name: sort
+          in: query
+          schema:
+            type: string
+            default: createdAt,desc
+      responses:
+        '200':
+          description: Paginated card list
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PagedCards'
+        '403':
+          description: Unauthorized
+
+  /api/cards/{id}/balance:
+    get:
+      tags: [Cards - User]
+      summary: Get card balance
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Card balance
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  balance:
+                    type: number
+        '404':
+          description: Card not found
+
+  /api/cards/{id}/block-request:
+    post:
+      tags: [Cards - User]
+      summary: Request card block
+      description: User requests to block their own card
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Card blocked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardResponse'
+
+  /api/cards/transfer:
+    post:
+      tags: [Cards - User]
+      summary: Transfer between own cards
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/TransferRequest'
+      responses:
+        '200':
+          description: Transfer successful
+        '400':
+          description: Insufficient funds or invalid card
+
+  /api/admin/cards:
+    get:
+      tags: [Admin - Cards]
+      summary: Get all cards
+      parameters:
+        - name: status
+          in: query
+          schema:
+            type: string
+            enum: [ACTIVE, BLOCKED, EXPIRED]
+        - name: page
+          in: query
+          schema:
+            type: integer
+            default: 0
+        - name: size
+          in: query
+          schema:
+            type: integer
+            default: 20
+      responses:
+        '200':
+          description: All cards paginated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/PagedCards'
+    post:
+      tags: [Admin - Cards]
+      summary: Create card
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CreateCardRequest'
+      responses:
+        '201':
+          description: Card created
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardResponse'
+
+  /api/admin/cards/{id}/block:
+    patch:
+      tags: [Admin - Cards]
+      summary: Block a card
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Card blocked
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardResponse'
+
+  /api/admin/cards/{id}/activate:
+    patch:
+      tags: [Admin - Cards]
+      summary: Activate a card
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: Card activated
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CardResponse'
+
+  /api/admin/cards/{id}:
+    delete:
+      tags: [Admin - Cards]
+      summary: Delete a card
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '204':
+          description: Card deleted
+
+  /api/admin/users:
+    get:
+      tags: [Admin - Users]
+      summary: Get all users
+      responses:
+        '200':
+          description: Paginated user list
+
+  /api/admin/users/{id}/enable:
+    patch:
+      tags: [Admin - Users]
+      summary: Enable user account
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: User enabled
+
+  /api/admin/users/{id}/disable:
+    patch:
+      tags: [Admin - Users]
+      summary: Disable user account
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '200':
+          description: User disabled
+
+  /api/admin/users/{id}:
+    delete:
+      tags: [Admin - Users]
+      summary: Delete user
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema:
+            type: integer
+      responses:
+        '204':
+          description: User deleted
